@@ -1,0 +1,4 @@
+[submodule "evaluation"]
+	path = evaluation
+	url = git@github.com:dhanarkusuma/evaluation-ddi-rag.git
+	branch = main

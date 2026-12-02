@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Human audit runtime outputs & drafts (contains reviewer PII)
+outputs/*
+!outputs/.gitkeep
+

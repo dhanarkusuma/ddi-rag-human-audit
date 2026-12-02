@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from tests.conftest import write_sample_audit_csv
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+APP_PATH = str(REPO_ROOT / "app.py")
+
+
+@pytest.fixture()
+def ui_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    reports_dir = tmp_path / "reports"
+    outputs_dir = tmp_path / "outputs"
+    run_id = "run_20261201"
+    write_sample_audit_csv(reports_dir / run_id / "human_audit.csv", n_rows=2)
+
+    monkeypatch.setenv("RUN", run_id)
+    monkeypatch.setenv("REPORTS_DIR", str(reports_dir))
+    monkeypatch.setenv("OUTPUTS_DIR", str(outputs_dir))
+    monkeypatch.setenv("DRAFTS_ENABLED", "true")
+    monkeypatch.setenv("ALLOW_PARTIAL_SUBMIT", "false")
+    monkeypatch.setenv("TIMESTAMP_TZ", "UTC")
+    return outputs_dir
+
+
+def test_app_initializes_unset_radios_and_blocks_incomplete_submit(ui_env: Path) -> None:
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    assert not at.exception
+
+    # Radios MUST default strictly to None (never pre-selecting 0 or 1)
+    assert at.radio(key="halluc_AUDIT_001").value is None
+    assert at.radio(key="consist_AUDIT_001").value is None
+
+    # Clicking submit without reviewer & annotations shows clear error and writes nothing
+    at.button(key="submit_audit_btn").click().run()
+    assert not at.exception
+    assert len(at.error) >= 1
+    assert not list(ui_env.glob("*.csv"))
+
+
+def test_app_end_to_end_annotation_draft_resume_and_submission(ui_env: Path) -> None:
+    # Session 1: Reviewer enters identity and annotates sample 1, creating an autosaved draft
+    at1 = AppTest.from_file(APP_PATH, default_timeout=15)
+    at1.run()
+
+    at1.text_input(key="reviewer_name_input").set_value("Dr. José Kusuma").run()
+    at1.text_input(key="reviewer_email_input").set_value("Jose.Kusuma@Example.ORG").run()
+
+    at1.radio(key="halluc_AUDIT_001").set_value(0).run()
+    at1.radio(key="consist_AUDIT_001").set_value(1).run()
+    at1.text_area(key="notes_AUDIT_001").set_value("Verified grounded.").run()
+
+    draft_files = list((ui_env / ".drafts").glob("*.draft.json"))
+    assert len(draft_files) == 1
+
+    # Session 2: Simulate browser reload -> re-entering identity restores AUDIT_001 automatically
+    at2 = AppTest.from_file(APP_PATH, default_timeout=15)
+    at2.run()
+    at2.text_input(key="reviewer_name_input").set_value("Dr. José Kusuma").run()
+    at2.text_input(key="reviewer_email_input").set_value("jose.kusuma@example.org").run()
+
+    assert at2.radio(key="halluc_AUDIT_001").value == 0
+    assert at2.radio(key="consist_AUDIT_001").value == 1
+
+    # Navigate to sample 2 (AUDIT_002) and complete annotation
+    at2.button(key="next_sample_btn").click().run()
+    assert at2.radio(key="halluc_AUDIT_002").value is None
+    at2.radio(key="halluc_AUDIT_002").set_value(1).run()
+    at2.radio(key="consist_AUDIT_002").set_value(0).run()
+
+    # Submit final audit
+    at2.button(key="submit_audit_btn").click().run()
+    assert not at2.exception
+
+    exported = list(ui_env.glob("*_run_20261201_dr_jose_kusuma.csv"))
+    assert len(exported) == 1
+
+    # Active draft is cleaned up after successful submission
+    assert not list((ui_env / ".drafts").glob("*.draft.json"))
+
+    with open(exported[0], encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 2
+    assert rows[0]["audit_id"] == "AUDIT_001"
+    assert rows[0]["human_extrinsic_hallucination"] == "0"
+    assert rows[0]["human_json_consistency"] == "1"
+    assert rows[0]["human_notes"] == "Verified grounded."
+    assert rows[0]["reviewer_name"] == "Dr. José Kusuma"
+    assert rows[0]["reviewer_email"] == "jose.kusuma@example.org"
+    assert rows[1]["audit_id"] == "AUDIT_002"
+    assert rows[1]["human_extrinsic_hallucination"] == "1"
+    assert rows[1]["human_json_consistency"] == "0"
+
+    # Clicking "Start New Audit Session" unlocks a fresh review session
+    at2.button(key="new_session_btn").click().run()
+    assert not at2.exception
+    assert at2.radio(key="halluc_AUDIT_001").value is None
+
+    # Sidebar sample_jump_select dropdown jumps directly to AUDIT_002
+    at2.selectbox(key="sample_jump_select").set_value(1).run()
+    assert not at2.exception
+    assert at2.radio(key="halluc_AUDIT_002").value is None
+
+
+def test_app_smoke_against_real_run_20261201(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Smoke-test app.py against real .env RUN=run_20261201 (50 blinded samples)."""
+    monkeypatch.delenv("RUN", raising=False)
+    monkeypatch.delenv("REPORTS_DIR", raising=False)
+    monkeypatch.setenv("OUTPUTS_DIR", str(tmp_path / "outputs"))
+
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    assert not at.exception
+    assert len(at.selectbox(key="sample_jump_select").options) == 50
+    assert at.radio(key="halluc_AUDIT_001").value is None
+    assert at.radio(key="consist_AUDIT_001").value is None

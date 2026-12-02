@@ -1,0 +1,44 @@
+[project]
+name = "ddi-human-audit"
+version = "0.1.0"
+description = "Blinded Human Audit Streamlit Web Application for DDI-RAG Comparative Evaluation"
+readme = "README.md"
+authors = [
+    { name = "Dhanar Kusuma", email = "dhanar.j.kusuma@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic[email]>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "streamlit>=1.40.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "pytest>=9.0.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["evaluation", "outputs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pyright]
+include = ["src", "tests", "app.py"]
+exclude = ["evaluation", "outputs", "**/__pycache__"]
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["evaluation", "outputs", ".venv", ".git"]
