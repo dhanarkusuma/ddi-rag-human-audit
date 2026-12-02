@@ -123,3 +123,14 @@ def test_app_smoke_against_real_run_20261201(
     assert len(at.selectbox(key="sample_jump_select").options) == 50
     assert at.radio(key="halluc_AUDIT_001").value is None
     assert at.radio(key="consist_AUDIT_001").value is None
+
+    # AUDIT_001 is a graph-formatted context -> Graph & Summary + Raw Context tabs appear
+    tab_labels = [tab.label for tab in at.tabs]
+    assert "Graph & Summary" in tab_labels
+    assert "Raw Context" in tab_labels
+
+    # AUDIT_002 is a document-chunk context -> renders verbatim without graph tabs
+    at.selectbox(key="sample_jump_select").set_value(1).run()
+    assert not at.exception
+    tab_labels_doc = [tab.label for tab in at.tabs]
+    assert "Graph & Summary" not in tab_labels_doc

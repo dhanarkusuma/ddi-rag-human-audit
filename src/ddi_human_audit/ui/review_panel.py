@@ -8,6 +8,7 @@ import streamlit as st
 from ddi_human_audit.models import AuditSample
 from ddi_human_audit.rubric import CONSISTENCY_LABELS, HALLUCINATION_LABELS
 from ddi_human_audit.service import AuditSubmissionService
+from ddi_human_audit.ui.context_view import render_retrieved_context
 from ddi_human_audit.ui.state import (
     consist_widget_key,
     get_annotations,
@@ -96,11 +97,7 @@ def render_review_panel(
         st.info(sample.user_query)
 
         st.markdown("#### Retrieved Context *(Sole Grounding Reference)*")
-        with st.container(height=420, border=True):
-            if sample.retrieved_context.strip():
-                st.code(sample.retrieved_context, language=None, wrap_lines=True)
-            else:
-                st.caption("(Empty retrieved context)")
+        render_retrieved_context(sample.retrieved_context)
 
     with right_col:
         st.markdown("#### Model Narrative (`llm_answer`)")
