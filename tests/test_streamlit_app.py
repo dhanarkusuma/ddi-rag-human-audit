@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from ddi_human_audit.models import AuditSample
+from ddi_human_audit.ui.sidebar import _resolve_jump_selection
 from tests.conftest import write_sample_audit_csv
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -134,3 +136,61 @@ def test_app_smoke_against_real_run_20261201(
     assert not at.exception
     tab_labels_doc = [tab.label for tab in at.tabs]
     assert "Graph & Summary" not in tab_labels_doc
+
+
+def test_resolve_jump_selection_handles_int_and_stale_formatted_labels() -> None:
+    samples = [
+        AuditSample(
+            audit_id="AUDIT_01",
+            user_query="q1",
+            retrieved_context="c1",
+            llm_answer="a1",
+            has_interaction_predicted=1,
+            interactions_predicted="",
+        ),
+        AuditSample(
+            audit_id="AUDIT_010",
+            user_query="q2",
+            retrieved_context="c2",
+            llm_answer="a2",
+            has_interaction_predicted=0,
+            interactions_predicted="",
+        ),
+    ]
+
+    assert _resolve_jump_selection(1, samples) == 1
+    assert _resolve_jump_selection(99, samples) == 1
+    assert _resolve_jump_selection(-5, samples) == 0
+    assert _resolve_jump_selection("1", samples) == 1
+    assert _resolve_jump_selection("[ ] AUDIT_010 (2/2)", samples) == 1
+    assert _resolve_jump_selection("[x] AUDIT_01 (1/2)", samples) == 0
+    assert _resolve_jump_selection("not-a-valid-option", samples) is None
+    assert _resolve_jump_selection(None, samples) is None
+    assert _resolve_jump_selection(True, samples) is None
+
+
+def test_sidebar_filter_toggle_and_completion_do_not_break_jump_select(ui_env: Path) -> None:
+    """Completing a sample flips its '[ ]' label to '[x]' and changes Unanswered options."""
+    _ = ui_env
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+
+    # Complete sample 1 (flips "[ ] AUDIT_001" -> "[x] AUDIT_001")
+    at.radio(key="halluc_AUDIT_001").set_value(0).run()
+    at.radio(key="consist_AUDIT_001").set_value(1).run()
+    assert not at.exception
+
+    # Switch filter to Unanswered (removes AUDIT_001 from selectbox options)
+    at.radio(key="nav_filter_mode").set_value("Unanswered").run()
+    assert not at.exception
+    assert at.selectbox(key="sample_jump_select").options == ["[ ] AUDIT_002 (2/2)"]
+
+    # Jump to AUDIT_002 via selectbox, then toggle back to All and jump to AUDIT_001
+    at.selectbox(key="sample_jump_select").set_value(1).run()
+    assert not at.exception
+    assert at.radio(key="halluc_AUDIT_002").value is None
+    at.radio(key="nav_filter_mode").set_value("All").run()
+    assert not at.exception
+    at.selectbox(key="sample_jump_select").set_value(0).run()
+    assert not at.exception
+    assert at.radio(key="halluc_AUDIT_001").value == 0

@@ -160,6 +160,9 @@ def update_sample_annotation(
 
 def sync_widget_callback(service: AuditSubmissionService, audit_id: str) -> None:
     """Streamlit on_change callback syncing widget state before sidebar/tabs render."""
+    prev = get_annotations().get(audit_id)
+    was_complete = prev.is_complete if prev is not None else False
+
     raw_hall = st.session_state.get(hall_widget_key(audit_id))
     raw_cons = st.session_state.get(consist_widget_key(audit_id))
     raw_notes = st.session_state.get(notes_widget_key(audit_id), "")
@@ -174,6 +177,11 @@ def sync_widget_callback(service: AuditSubmissionService, audit_id: str) -> None
         consistency=cons_val,
         notes=str(raw_notes),
     )
+
+    updated = get_annotations().get(audit_id)
+    now_complete = updated.is_complete if updated is not None else False
+    if was_complete != now_complete:
+        st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
 
 
 def reset_audit_session(samples: Sequence[AuditSample]) -> None:

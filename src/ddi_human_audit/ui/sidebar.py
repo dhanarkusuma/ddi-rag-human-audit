@@ -21,11 +21,43 @@ from ddi_human_audit.ui.state import (
 )
 
 
-def _on_jump_select_change(total_samples: int) -> None:
+def _resolve_jump_selection(chosen: object, samples: Sequence[AuditSample]) -> int | None:
+    """Resolve a selectbox value (int index or stale formatted label) into a valid sample index."""
+    total = len(samples)
+    if chosen is None or total <= 0:
+        return None
+
+    if isinstance(chosen, int) and not isinstance(chosen, bool):
+        return max(0, min(chosen, total - 1))
+
+    if isinstance(chosen, str):
+        text = chosen.strip()
+        if not text:
+            return None
+        try:
+            idx = int(text)
+            return max(0, min(idx, total - 1))
+        except ValueError:
+            pass
+
+        # Streamlit's SelectboxSerde returns the raw formatted string when an option's
+        # label changed (e.g. "[ ] AUDIT_001 (1/50)" -> "[x] AUDIT_001 (1/50)") or was
+        # filtered out between reruns. Recover the sample index by exact audit_id token.
+        id_to_idx = {sample.audit_id: idx for idx, sample in enumerate(samples)}
+        for token in text.split():
+            if token in id_to_idx:
+                return id_to_idx[token]
+
+    return None
+
+
+def _on_jump_select_change(samples: Sequence[AuditSample]) -> None:
     chosen = st.session_state.get(SAMPLE_JUMP_SELECT_KEY)
-    if chosen is not None and total_samples > 0:
-        idx = int(chosen)
-        st.session_state[CURRENT_INDEX_KEY] = max(0, min(idx, total_samples - 1))
+    resolved = _resolve_jump_selection(chosen, samples)
+    if resolved is not None:
+        st.session_state[CURRENT_INDEX_KEY] = resolved
+    if not isinstance(chosen, int) or isinstance(chosen, bool):
+        st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
 
 
 def render_sidebar(
@@ -136,8 +168,8 @@ def render_sidebar(
             st.success("All samples have been annotated!")
         else:
             current_idx = get_current_index()
-            select_idx = (
-                filtered_indices.index(current_idx) if current_idx in filtered_indices else 0
+            select_idx: int | None = (
+                filtered_indices.index(current_idx) if current_idx in filtered_indices else None
             )
 
             def _format_sample_option(sample_idx: int) -> str:
@@ -146,14 +178,23 @@ def render_sidebar(
                 marker = "[x]" if done else "[ ]"
                 return f"{marker} {sample.audit_id} ({sample_idx + 1}/{len(samples)})"
 
+            existing_jump = st.session_state.get(SAMPLE_JUMP_SELECT_KEY)
+            if existing_jump is not None and (
+                not isinstance(existing_jump, int)
+                or isinstance(existing_jump, bool)
+                or existing_jump not in filtered_indices
+            ):
+                st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
+
             st.selectbox(
                 "Jump to sample",
                 options=filtered_indices,
                 index=select_idx,
+                placeholder="Select a sample...",
                 format_func=_format_sample_option,
                 key=SAMPLE_JUMP_SELECT_KEY,
                 on_change=_on_jump_select_change,
-                args=(len(samples),),
+                args=(samples,),
             )
 
     return reviewer
