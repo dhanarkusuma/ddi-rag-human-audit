@@ -56,3 +56,71 @@ def test_missing_source_csv_raises_actionable_error(tmp_path: Path) -> None:
     )
     with pytest.raises(FileNotFoundError, match="run_missing"):
         settings.ensure_source_csv_exists()
+
+
+def test_default_reports_dir_falls_back_to_bundled_data_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When evaluation/ submodule is absent (e.g. Streamlit Cloud), fall back to data/reports/."""
+    monkeypatch.chdir(tmp_path)
+    bundled_csv = tmp_path / "data" / "reports" / "run_20261201" / "human_audit.csv"
+    bundled_csv.parent.mkdir(parents=True, exist_ok=True)
+    bundled_csv.write_text("audit_id\nAUDIT_001\n", encoding="utf-8")
+
+    settings = AppSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        RUN="run_20261201",
+    )
+    assert settings.ensure_source_csv_exists() == bundled_csv.resolve()
+
+
+def test_default_reports_dir_prefers_primary_over_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    primary_csv = tmp_path / "evaluation" / "reports" / "run_20261201" / "human_audit.csv"
+    primary_csv.parent.mkdir(parents=True, exist_ok=True)
+    primary_csv.write_text("audit_id\nAUDIT_001\n", encoding="utf-8")
+
+    bundled_csv = tmp_path / "data" / "reports" / "run_20261201" / "human_audit.csv"
+    bundled_csv.parent.mkdir(parents=True, exist_ok=True)
+    bundled_csv.write_text("audit_id\nAUDIT_001\n", encoding="utf-8")
+
+    settings = AppSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        RUN="run_20261201",
+    )
+    assert settings.ensure_source_csv_exists() == primary_csv.resolve()
+
+
+def test_custom_reports_dir_does_not_fall_back_to_bundled_data_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    bundled_csv = tmp_path / "data" / "reports" / "run_20261201" / "human_audit.csv"
+    bundled_csv.parent.mkdir(parents=True, exist_ok=True)
+    bundled_csv.write_text("audit_id\nAUDIT_001\n", encoding="utf-8")
+
+    settings = AppSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        RUN="run_20261201",
+        REPORTS_DIR=tmp_path / "custom_reports",
+    )
+    with pytest.raises(FileNotFoundError, match="custom_reports"):
+        settings.ensure_source_csv_exists()
+
+
+def test_default_reports_dir_missing_both_mentions_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    settings = AppSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        RUN="run_missing",
+    )
+    with pytest.raises(FileNotFoundError, match="make sync-audit-data"):
+        settings.ensure_source_csv_exists()

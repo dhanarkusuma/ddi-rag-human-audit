@@ -2,7 +2,7 @@ SUBMODULE_URL=git@github.com:dhanarkusuma/evaluation-ddi-rag.git
 SUBMODULE_PATH=evaluation
 SUBMODULE_BRANCH=main
 
-.PHONY: help app-run lint format typecheck check \
+.PHONY: help app-run sync-audit-data lint format typecheck check \
         add-submodule submodule-sync submodule-update submodule-status submodule-remove \
         infra-up infra-down infra-logs test \
         predict-status predict predict-verify eval-deterministic \
@@ -11,6 +11,7 @@ SUBMODULE_BRANCH=main
 help:
 	@echo "Human Audit Web App Commands:"
 	@echo "  make app-run             - Start Streamlit human audit web application"
+	@echo "  make sync-audit-data     - Copy blinded human_audit.csv from submodule to data/reports/ for cloud deploy"
 	@echo "  make lint                - Run ruff lint and format checks"
 	@echo "  make format              - Auto-format code with ruff"
 	@echo "  make typecheck           - Run pyright static type checker"
@@ -53,6 +54,16 @@ infra-logs:
 
 app-run:
 	uv run streamlit run app.py
+
+sync-audit-data:
+	@RUN_ID="$${RUN:-$$(grep -E '^RUN=' .env 2>/dev/null | head -n 1 | cut -d '=' -f2- | tr -d '"' | tr -d "'" | xargs)}"; \
+	if [ -z "$$RUN_ID" ]; then echo "ERROR: RUN is required (pass RUN=<run_id> or set RUN in .env)"; exit 1; fi; \
+	SRC="evaluation/reports/$$RUN_ID/human_audit.csv"; \
+	DST="data/reports/$$RUN_ID/human_audit.csv"; \
+	if [ ! -f "$$SRC" ]; then echo "ERROR: Source CSV not found at $$SRC"; exit 1; fi; \
+	mkdir -p "data/reports/$$RUN_ID"; \
+	cp "$$SRC" "$$DST"; \
+	echo "Synced blinded audit CSV: $$SRC -> $$DST"
 
 lint:
 	uv run ruff check src tests app.py

@@ -8,6 +8,8 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+DEFAULT_REPORTS_DIR = Path("evaluation/reports")
+DEFAULT_FALLBACK_REPORTS_DIR = Path("data/reports")
 
 
 class AppSettings(BaseSettings):
@@ -21,7 +23,11 @@ class AppSettings(BaseSettings):
     )
 
     run: str = Field(..., alias="RUN")
-    reports_dir: Path = Field(default=Path("evaluation/reports"), alias="REPORTS_DIR")
+    reports_dir: Path = Field(default=DEFAULT_REPORTS_DIR, alias="REPORTS_DIR")
+    fallback_reports_dir: Path = Field(
+        default=DEFAULT_FALLBACK_REPORTS_DIR,
+        alias="FALLBACK_REPORTS_DIR",
+    )
     outputs_dir: Path = Field(default=Path("./outputs"), alias="OUTPUTS_DIR")
     drafts_enabled: bool = Field(default=True, alias="DRAFTS_ENABLED")
     allow_partial_submit: bool = Field(default=False, alias="ALLOW_PARTIAL_SUBMIT")
@@ -58,16 +64,25 @@ class AppSettings(BaseSettings):
         cleaned = value.strip()
         return cleaned or "DDI-RAG Human Audit"
 
-    @property
-    def source_csv_path(self) -> Path:
-        """Resolve and confine the target human_audit.csv path inside reports_dir."""
-        base_resolved = self.reports_dir.resolve()
+    def _resolve_csv_in(self, base_dir: Path) -> Path:
+        """Resolve and confine the target human_audit.csv path inside base_dir."""
+        base_resolved = base_dir.resolve()
         candidate = (base_resolved / self.run / "human_audit.csv").resolve()
         if not candidate.is_relative_to(base_resolved):
             raise ValueError(
                 f"Resolved CSV path {candidate} escapes reports directory {base_resolved}"
             )
         return candidate
+
+    @property
+    def source_csv_path(self) -> Path:
+        """Resolve and confine the target human_audit.csv path inside reports_dir."""
+        return self._resolve_csv_in(self.reports_dir)
+
+    @property
+    def fallback_source_csv_path(self) -> Path:
+        """Resolve and confine the bundled fallback human_audit.csv path."""
+        return self._resolve_csv_in(self.fallback_reports_dir)
 
     @property
     def drafts_dir(self) -> Path:
@@ -77,12 +92,24 @@ class AppSettings(BaseSettings):
     def ensure_source_csv_exists(self) -> Path:
         """Return resolved source CSV path or raise FileNotFoundError with actionable help."""
         csv_path = self.source_csv_path
-        if not csv_path.is_file():
+        if csv_path.is_file():
+            return csv_path
+
+        if self.reports_dir == DEFAULT_REPORTS_DIR:
+            fallback_path = self.fallback_source_csv_path
+            if fallback_path.is_file():
+                return fallback_path
             raise FileNotFoundError(
-                f"Source audit CSV not found at '{csv_path}' for RUN='{self.run}'. "
-                "Verify RUN in .env or generate it via `make audit-export`."
+                f"Source audit CSV not found at '{csv_path}' or bundled fallback "
+                f"'{fallback_path}' for RUN='{self.run}'. Verify RUN in .env / Streamlit Secrets, "
+                "or run `make audit-export` and `make sync-audit-data`."
             )
-        return csv_path
+
+        raise FileNotFoundError(
+            f"Source audit CSV not found at '{csv_path}' for RUN='{self.run}'. "
+            "Verify RUN and REPORTS_DIR in .env / Streamlit Secrets, or generate it via "
+            "`make audit-export`."
+        )
 
 
 def load_settings(env_file: Path | str | None = ".env") -> AppSettings:

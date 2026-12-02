@@ -29,7 +29,8 @@ See [`architecture.md`](./architecture.md) for system design and [`plan.md`](./p
 | Variable | Required | Default | Description |
 | :--- | :---: | :--- | :--- |
 | `RUN` | **Yes** | *(none)* | Run identifier resolving to `${REPORTS_DIR}/${RUN}/human_audit.csv` (must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`). |
-| `REPORTS_DIR` | No | `evaluation/reports` | Base directory containing `<RUN>/human_audit.csv`. |
+| `REPORTS_DIR` | No | `evaluation/reports` | Base directory containing `<RUN>/human_audit.csv` (automatically falls back to `data/reports` when `evaluation/` submodule is absent, e.g. on Streamlit Community Cloud). |
+| `FALLBACK_REPORTS_DIR` | No | `data/reports` | Bundled fallback directory for blinded `<RUN>/human_audit.csv` snapshots. |
 | `OUTPUTS_DIR` | No | `./outputs` | Output folder for completed submissions and `.drafts/`. |
 | `DRAFTS_ENABLED` | No | `true` | Enables automatic per-reviewer draft persistence across page reloads. |
 | `ALLOW_PARTIAL_SUBMIT` | No | `false` | Require 100% of rows to be scored (`0` or `1`) before final submission when `false`. |
@@ -59,6 +60,20 @@ uv run evaluation-ddi-rag score-human-audit \
   --judge-dir reports/run_20261201/judge_outputs \
   --out reports/run_20261201/human_audit_agreement_dhanar_kusuma.json
 ```
+
+## Deploying to Streamlit Community Cloud (`share.streamlit.app`)
+
+Streamlit Community Cloud does not clone Git submodules (`evaluation/`), so the blinded `human_audit.csv` snapshot is bundled in `data/reports/<RUN>/human_audit.csv` (never including `human_audit.key.json`):
+
+1. After exporting a new run in `evaluation/`, sync the blinded CSV into the main repository and commit it:
+   ```bash
+   make sync-audit-data RUN=run_20261201
+   ```
+2. In your Streamlit Community Cloud app **Settings → Secrets**, configure at least:
+   ```toml
+   RUN = "run_20261201"
+   ```
+3. Note that Streamlit Community Cloud storage (`./outputs/`) is ephemeral across restarts/sleeps, so reviewers should always click **Download Submitted CSV Backup** after submitting.
 
 ## Development & Quality Gates
 
