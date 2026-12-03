@@ -23,6 +23,7 @@ DRAFT_RESUMED_MSG_KEY = "draft_resumed_message"
 
 
 SAMPLE_JUMP_SELECT_KEY = "sample_jump_select"
+SAMPLE_JUMP_SYNCED_LABEL_KEY = "_sample_jump_synced_label"
 
 
 def hall_widget_key(audit_id: str) -> str:
@@ -59,6 +60,7 @@ def init_session_state(samples: Sequence[AuditSample]) -> None:
     st.session_state.setdefault(ACTIVE_REVIEWER_ID_KEY, None)
     st.session_state.setdefault(SUBMISSION_RECEIPT_KEY, None)
     st.session_state.setdefault(DRAFT_RESUMED_MSG_KEY, None)
+    st.session_state.setdefault(SAMPLE_JUMP_SYNCED_LABEL_KEY, None)
 
 
 def get_annotations() -> dict[str, AuditAnnotation]:
@@ -70,7 +72,6 @@ def get_current_index() -> int:
 
 
 def set_current_index(index: int, total_samples: int) -> None:
-    st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
     if total_samples <= 0:
         st.session_state[CURRENT_INDEX_KEY] = 0
         return
@@ -111,14 +112,24 @@ def apply_draft_payload(draft: DraftPayload, samples: Sequence[AuditSample]) -> 
             if ann.is_complete:
                 completed += 1
 
-    # Clear widget keys so Streamlit widgets re-hydrate from restored annotations
+    # Clear off-screen widget keys and explicitly write the target sample's widget keys
+    # so Streamlit sends set_value=True to the browser even when staying on the same sample.
+    set_current_index(draft.current_index, len(samples))
+    target_idx = get_current_index()
+    target_id = samples[target_idx].audit_id if samples else None
     for s in samples:
-        st.session_state.pop(hall_widget_key(s.audit_id), None)
-        st.session_state.pop(consist_widget_key(s.audit_id), None)
-        st.session_state.pop(notes_widget_key(s.audit_id), None)
+        if s.audit_id == target_id:
+            ann = restored[s.audit_id]
+            st.session_state[hall_widget_key(s.audit_id)] = ann.human_extrinsic_hallucination
+            st.session_state[consist_widget_key(s.audit_id)] = ann.human_json_consistency
+            st.session_state[notes_widget_key(s.audit_id)] = ann.human_notes
+        else:
+            st.session_state.pop(hall_widget_key(s.audit_id), None)
+            st.session_state.pop(consist_widget_key(s.audit_id), None)
+            st.session_state.pop(notes_widget_key(s.audit_id), None)
 
     st.session_state[ANNOTATIONS_KEY] = restored
-    set_current_index(draft.current_index, len(samples))
+    st.session_state[SAMPLE_JUMP_SYNCED_LABEL_KEY] = None
     return completed
 
 
@@ -160,9 +171,6 @@ def update_sample_annotation(
 
 def sync_widget_callback(service: AuditSubmissionService, audit_id: str) -> None:
     """Streamlit on_change callback syncing widget state before sidebar/tabs render."""
-    prev = get_annotations().get(audit_id)
-    was_complete = prev.is_complete if prev is not None else False
-
     raw_hall = st.session_state.get(hall_widget_key(audit_id))
     raw_cons = st.session_state.get(consist_widget_key(audit_id))
     raw_notes = st.session_state.get(notes_widget_key(audit_id), "")
@@ -178,20 +186,21 @@ def sync_widget_callback(service: AuditSubmissionService, audit_id: str) -> None
         notes=str(raw_notes),
     )
 
-    updated = get_annotations().get(audit_id)
-    now_complete = updated.is_complete if updated is not None else False
-    if was_complete != now_complete:
-        st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
-
 
 def reset_audit_session(samples: Sequence[AuditSample]) -> None:
     """Reset annotations, widget keys, and submission lock to start a fresh review."""
+    first_id = samples[0].audit_id if samples else None
     for sample in samples:
-        st.session_state.pop(hall_widget_key(sample.audit_id), None)
-        st.session_state.pop(consist_widget_key(sample.audit_id), None)
-        st.session_state.pop(notes_widget_key(sample.audit_id), None)
+        if sample.audit_id == first_id:
+            st.session_state[hall_widget_key(sample.audit_id)] = None
+            st.session_state[consist_widget_key(sample.audit_id)] = None
+            st.session_state[notes_widget_key(sample.audit_id)] = ""
+        else:
+            st.session_state.pop(hall_widget_key(sample.audit_id), None)
+            st.session_state.pop(consist_widget_key(sample.audit_id), None)
+            st.session_state.pop(notes_widget_key(sample.audit_id), None)
 
-    st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
+    st.session_state[SAMPLE_JUMP_SYNCED_LABEL_KEY] = None
     st.session_state[ANNOTATIONS_KEY] = {
         sample.audit_id: AuditAnnotation(audit_id=sample.audit_id) for sample in samples
     }

@@ -194,3 +194,87 @@ def test_sidebar_filter_toggle_and_completion_do_not_break_jump_select(ui_env: P
     at.selectbox(key="sample_jump_select").set_value(0).run()
     assert not at.exception
     assert at.radio(key="halluc_AUDIT_001").value == 0
+
+
+def test_navigation_and_completion_push_set_value_to_sidebar_selectbox(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify selectbox proto emits set_value=True so the browser ComboBox never desyncs."""
+    reports_dir = tmp_path / "reports"
+    outputs_dir = tmp_path / "outputs"
+    run_id = "run_20261201"
+    write_sample_audit_csv(reports_dir / run_id / "human_audit.csv", n_rows=3)
+
+    monkeypatch.setenv("RUN", run_id)
+    monkeypatch.setenv("REPORTS_DIR", str(reports_dir))
+    monkeypatch.setenv("OUTPUTS_DIR", str(outputs_dir))
+    monkeypatch.setenv("DRAFTS_ENABLED", "true")
+
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    assert not at.exception
+
+    # Complete sample 1: formatted label flips "[ ] AUDIT_001" -> "[x] AUDIT_001"
+    at.radio(key="halluc_AUDIT_001").set_value(0).run()
+    at.radio(key="consist_AUDIT_001").set_value(1).run()
+    assert not at.exception
+    sb = at.selectbox(key="sample_jump_select")
+    assert sb.proto.set_value is True
+    assert sb.proto.raw_value == "[x] AUDIT_001 (1/3)"
+
+    # Click Next -> AUDIT_002 (2/3) with explicit set_value=True
+    at.button(key="next_sample_btn").click().run()
+    assert not at.exception
+    assert at.session_state["current_index"] == 1
+    sb = at.selectbox(key="sample_jump_select")
+    assert sb.proto.set_value is True
+    assert sb.proto.raw_value == "[ ] AUDIT_002 (2/3)"
+
+    # Interacting on Page 2 must keep the user on Page 2 (never bounce to Page 1)
+    at.radio(key="halluc_AUDIT_002").set_value(1).run()
+    assert not at.exception
+    assert at.session_state["current_index"] == 1
+    assert at.radio(key="halluc_AUDIT_002").value == 1
+
+    # Click Next again -> AUDIT_003 (3/3)
+    at.button(key="next_sample_btn").click().run()
+    assert not at.exception
+    assert at.session_state["current_index"] == 2
+    sb = at.selectbox(key="sample_jump_select")
+    assert sb.proto.set_value is True
+    assert sb.proto.raw_value == "[ ] AUDIT_003 (3/3)"
+
+    # Click Previous -> AUDIT_002 (2/3)
+    at.button(key="prev_sample_btn").click().run()
+    assert not at.exception
+    assert at.session_state["current_index"] == 1
+    sb = at.selectbox(key="sample_jump_select")
+    assert sb.proto.set_value is True
+    assert sb.proto.raw_value == "[ ] AUDIT_002 (2/3)"
+
+    # Click Next Unanswered -> AUDIT_003 (3/3)
+    at.button(key="next_unanswered_btn").click().run()
+    assert not at.exception
+    assert at.session_state["current_index"] == 2
+    sb = at.selectbox(key="sample_jump_select")
+    assert sb.proto.set_value is True
+    assert sb.proto.raw_value == "[ ] AUDIT_003 (3/3)"
+
+    # Filter=Unanswered on a completed sample clears selectbox with set_value=True
+    at.selectbox(key="sample_jump_select").set_value(0).run()
+    at.radio(key="nav_filter_mode").set_value("Unanswered").run()
+    assert not at.exception
+    assert at.session_state["current_index"] == 0
+    sb = at.selectbox(key="sample_jump_select")
+    assert sb.proto.set_value is True
+    assert sb.proto.raw_value == ""
+    assert sb.value is None
+
+    # Clicking Next from completed AUDIT_001 under Unanswered filter lands on AUDIT_002
+    at.button(key="next_sample_btn").click().run()
+    assert not at.exception
+    assert at.session_state["current_index"] == 1
+    sb = at.selectbox(key="sample_jump_select")
+    assert sb.proto.set_value is True
+    assert sb.proto.raw_value == "[ ] AUDIT_002 (2/3)"

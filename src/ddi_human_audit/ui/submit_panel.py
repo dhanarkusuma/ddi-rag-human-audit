@@ -50,13 +50,13 @@ def render_submit_panel(
                 key="download_receipt_btn",
             )
         with action_col2:
-            if st.button(
+            st.button(
                 "Start New Audit Session",
                 width="stretch",
                 key="new_session_btn",
-            ):
-                reset_audit_session(samples)
-                st.rerun()
+                on_click=reset_audit_session,
+                args=(samples,),
+            )
         return
 
     annotations = get_annotations()

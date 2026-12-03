@@ -38,6 +38,16 @@ def _find_next_unanswered_index(
     return None
 
 
+def _navigate_relative(delta: int, total_samples: int) -> None:
+    set_current_index(get_current_index() + delta, total_samples)
+
+
+def _navigate_next_unanswered(samples: Sequence[AuditSample]) -> None:
+    target = _find_next_unanswered_index(samples, get_current_index())
+    if target is not None:
+        set_current_index(target, len(samples))
+
+
 def render_review_panel(
     service: AuditSubmissionService,
     samples: Sequence[AuditSample],
@@ -61,34 +71,33 @@ def render_review_panel(
             f"Sample {current_idx + 1} of {len(samples)} — `{sample.audit_id}` ({status_badge})"
         )
     with nav_col2:
-        if st.button(
+        st.button(
             "Previous",
             width="stretch",
             disabled=current_idx <= 0,
             key="prev_sample_btn",
-        ):
-            set_current_index(current_idx - 1, len(samples))
-            st.rerun()
+            on_click=_navigate_relative,
+            args=(-1, len(samples)),
+        )
     with nav_col3:
-        if st.button(
+        st.button(
             "Next",
             width="stretch",
             disabled=current_idx >= len(samples) - 1,
             key="next_sample_btn",
-        ):
-            set_current_index(current_idx + 1, len(samples))
-            st.rerun()
+            on_click=_navigate_relative,
+            args=(1, len(samples)),
+        )
     with nav_col4:
         next_unanswered = _find_next_unanswered_index(samples, current_idx)
-        if st.button(
+        st.button(
             "Next Unanswered",
             width="stretch",
             disabled=next_unanswered is None,
             key="next_unanswered_btn",
-        ):
-            if next_unanswered is not None:
-                set_current_index(next_unanswered, len(samples))
-                st.rerun()
+            on_click=_navigate_next_unanswered,
+            args=(samples,),
+        )
 
     left_col, right_col = st.columns([1.15, 1.0], gap="large")
 
@@ -125,34 +134,43 @@ def render_review_panel(
 
         st.markdown("#### Human Clinical Audit Verdict")
         with st.container(border=True):
-            halluc_index = (
-                _HALLUC_OPTIONS.index(ann.human_extrinsic_hallucination)
-                if ann.human_extrinsic_hallucination in _HALLUC_OPTIONS
-                else None
-            )
+            hall_key = hall_widget_key(sample.audit_id)
+            cons_key = consist_widget_key(sample.audit_id)
+            notes_key = notes_widget_key(sample.audit_id)
+
+            if hall_key not in st.session_state:
+                st.session_state[hall_key] = (
+                    ann.human_extrinsic_hallucination
+                    if ann.human_extrinsic_hallucination in _HALLUC_OPTIONS
+                    else None
+                )
+            if cons_key not in st.session_state:
+                st.session_state[cons_key] = (
+                    ann.human_json_consistency
+                    if ann.human_json_consistency in _CONSIST_OPTIONS
+                    else None
+                )
+            if notes_key not in st.session_state:
+                st.session_state[notes_key] = ann.human_notes
+
             selected_halluc = st.radio(
                 "1. Extrinsic Hallucination "
                 "(Faithfulness of LLM Answer ONLY to Retrieved Context) *",
                 options=_HALLUC_OPTIONS,
-                index=halluc_index,
+                index=None,
                 format_func=lambda val: HALLUCINATION_LABELS[val],
-                key=hall_widget_key(sample.audit_id),
+                key=hall_key,
                 disabled=is_submitted,
                 on_change=sync_widget_callback,
                 args=(service, sample.audit_id),
             )
 
-            consist_index = (
-                _CONSIST_OPTIONS.index(ann.human_json_consistency)
-                if ann.human_json_consistency in _CONSIST_OPTIONS
-                else None
-            )
             selected_consist = st.radio(
                 "2. JSON Consistency (Agreement between LLM Answer & Structured Model Fields) *",
                 options=_CONSIST_OPTIONS,
-                index=consist_index,
+                index=None,
                 format_func=lambda val: CONSISTENCY_LABELS[val],
-                key=consist_widget_key(sample.audit_id),
+                key=cons_key,
                 disabled=is_submitted,
                 on_change=sync_widget_callback,
                 args=(service, sample.audit_id),
@@ -160,13 +178,12 @@ def render_review_panel(
 
             entered_notes = st.text_area(
                 "3. Reviewer Notes (Optional rationale or edge-case observations)",
-                value=ann.human_notes,
                 placeholder=(
                     "Optional: note specific unsupported claims, missing pairs, "
                     "or severity mismatches..."
                 ),
                 height=90,
-                key=notes_widget_key(sample.audit_id),
+                key=notes_key,
                 disabled=is_submitted,
                 on_change=sync_widget_callback,
                 args=(service, sample.audit_id),

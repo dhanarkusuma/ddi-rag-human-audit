@@ -13,6 +13,7 @@ from ddi_human_audit.ui.state import (
     CURRENT_INDEX_KEY,
     DRAFT_RESUMED_MSG_KEY,
     SAMPLE_JUMP_SELECT_KEY,
+    SAMPLE_JUMP_SYNCED_LABEL_KEY,
     apply_draft_payload,
     get_annotations,
     get_current_index,
@@ -57,7 +58,21 @@ def _on_jump_select_change(samples: Sequence[AuditSample]) -> None:
     if resolved is not None:
         st.session_state[CURRENT_INDEX_KEY] = resolved
     if not isinstance(chosen, int) or isinstance(chosen, bool):
-        st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
+        st.session_state[SAMPLE_JUMP_SYNCED_LABEL_KEY] = None
+
+
+def _on_reload_draft_click(
+    service: AuditSubmissionService,
+    reviewer: ReviewerInfo,
+    samples: Sequence[AuditSample],
+) -> None:
+    existing_draft = service.load_draft(reviewer)
+    if existing_draft is None:
+        return
+    restored_n = apply_draft_payload(existing_draft, samples)
+    st.session_state[DRAFT_RESUMED_MSG_KEY] = (
+        f"Reloaded draft from disk ({restored_n}/{len(samples)} completed)."
+    )
 
 
 def render_sidebar(
@@ -130,12 +145,12 @@ def render_sidebar(
         if reviewer is not None and not is_submitted and service.settings.drafts_enabled:
             existing_draft = service.load_draft(reviewer)
             if existing_draft is not None and has_any_user_edits(annotations):
-                if st.button("Reload Saved Draft from Disk", key="reload_disk_draft_btn"):
-                    restored_n = apply_draft_payload(existing_draft, samples)
-                    st.session_state[DRAFT_RESUMED_MSG_KEY] = (
-                        f"Reloaded draft from disk ({restored_n}/{len(samples)} completed)."
-                    )
-                    st.rerun()
+                st.button(
+                    "Reload Saved Draft from Disk",
+                    key="reload_disk_draft_btn",
+                    on_click=_on_reload_draft_click,
+                    args=(service, reviewer, samples),
+                )
 
         st.divider()
 
@@ -165,12 +180,11 @@ def render_sidebar(
         ]
 
         if not filtered_indices:
+            st.session_state[SAMPLE_JUMP_SYNCED_LABEL_KEY] = None
             st.success("All samples have been annotated!")
         else:
             current_idx = get_current_index()
-            select_idx: int | None = (
-                filtered_indices.index(current_idx) if current_idx in filtered_indices else None
-            )
+            desired_jump: int | None = current_idx if current_idx in filtered_indices else None
 
             def _format_sample_option(sample_idx: int) -> str:
                 sample = samples[sample_idx]
@@ -178,18 +192,25 @@ def render_sidebar(
                 marker = "[x]" if done else "[ ]"
                 return f"{marker} {sample.audit_id} ({sample_idx + 1}/{len(samples)})"
 
+            desired_label: str | None = (
+                _format_sample_option(desired_jump) if desired_jump is not None else None
+            )
             existing_jump = st.session_state.get(SAMPLE_JUMP_SELECT_KEY)
-            if existing_jump is not None and (
-                not isinstance(existing_jump, int)
+            needs_sync = (
+                SAMPLE_JUMP_SELECT_KEY not in st.session_state
                 or isinstance(existing_jump, bool)
-                or existing_jump not in filtered_indices
-            ):
-                st.session_state.pop(SAMPLE_JUMP_SELECT_KEY, None)
+                or existing_jump != desired_jump
+                or st.session_state.get(SAMPLE_JUMP_SYNCED_LABEL_KEY) != desired_label
+            )
+            if needs_sync:
+                # Explicitly assign (never pop) before instantiation so Streamlit sets
+                # selectbox_proto.set_value=True and keeps the browser ComboBox in sync.
+                st.session_state[SAMPLE_JUMP_SELECT_KEY] = desired_jump
+            st.session_state[SAMPLE_JUMP_SYNCED_LABEL_KEY] = desired_label
 
             st.selectbox(
                 "Jump to sample",
                 options=filtered_indices,
-                index=select_idx,
                 placeholder="Select a sample...",
                 format_func=_format_sample_option,
                 key=SAMPLE_JUMP_SELECT_KEY,
