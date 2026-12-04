@@ -9,8 +9,9 @@ from pydantic import ValidationError
 from ddi_human_audit.config import load_settings
 from ddi_human_audit.models import AuditSample
 from ddi_human_audit.repository import CsvAuditLoader
-from ddi_human_audit.rubric import CLINICAL_RUBRIC_MARKDOWN
+from ddi_human_audit.rubric import load_codebook_markdown, resolve_codebook_path
 from ddi_human_audit.service import AuditSubmissionService
+from ddi_human_audit.ui.how_to_panel import render_how_to_panel
 from ddi_human_audit.ui.review_panel import render_review_panel
 from ddi_human_audit.ui.sidebar import render_sidebar
 from ddi_human_audit.ui.state import init_session_state
@@ -27,6 +28,14 @@ def _cached_load_samples(csv_path_str: str, mtime_ns: int) -> tuple[AuditSample,
     """Load immutable blinded samples keyed by file path and modification timestamp."""
     _ = mtime_ns
     return CsvAuditLoader().load(Path(csv_path_str))
+
+
+@st.cache_data(show_spinner=False)
+def _cached_load_codebook(codebook_path_str: str | None, mtime_ns: int) -> str:
+    """Load the scoring codebook keyed by file path and modification timestamp."""
+    _ = mtime_ns
+    path = Path(codebook_path_str) if codebook_path_str is not None else None
+    return load_codebook_markdown(path)
 
 
 def main() -> None:
@@ -53,22 +62,32 @@ def main() -> None:
     service = AuditSubmissionService.from_settings(settings)
     init_session_state(samples)
 
+    codebook_path = resolve_codebook_path()
+    codebook_markdown = _cached_load_codebook(
+        str(codebook_path) if codebook_path is not None else None,
+        codebook_path.stat().st_mtime_ns if codebook_path is not None else 0,
+    )
+
     st.title(settings.app_title)
     st.caption(
         f"Blinded Clinical Evaluation Form | Run `{settings.run}` | "
         f"{len(samples)} Stratified Samples"
     )
 
-    with st.expander("Clinical AI Audit Rubric & Scoring Guide (Click to expand)", expanded=False):
-        st.markdown(CLINICAL_RUBRIC_MARKDOWN)
+    with st.expander("How to Score — Clinical Audit Codebook (Click to expand)", expanded=False):
+        st.markdown(codebook_markdown)
 
     reviewer = render_sidebar(service, samples)
 
-    tab_workbench, tab_submit = st.tabs(["1. Audit Workbench", "2. Review & Submit"])
+    tab_workbench, tab_submit, tab_how_to = st.tabs(
+        ["1. Audit Workbench", "2. Review & Submit", "3. How to Score"]
+    )
     with tab_workbench:
         render_review_panel(service, samples)
     with tab_submit:
         render_submit_panel(service, samples, reviewer)
+    with tab_how_to:
+        render_how_to_panel(codebook_markdown)
 
 
 if __name__ == "__main__":

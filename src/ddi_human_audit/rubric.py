@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
+
+CODEBOOK_FILENAME = "human_audit_codebook.md"
+DEFAULT_CODEBOOK_PATH = Path(__file__).resolve().parents[2] / CODEBOOK_FILENAME
 
 HALLUCINATION_LABELS: dict[Literal[0, 1], str] = {
     0: "0 — Grounded / PASS (All claims supported strictly by Retrieved Context)",
@@ -60,3 +64,24 @@ CLINICAL_RUBRIC_MARKDOWN: str = "\n".join(
         "`interactions_predicted`, or states a different severity).",
     ]
 )
+
+
+def resolve_codebook_path(codebook_path: Path | None = None) -> Path | None:
+    """Locate human_audit_codebook.md from an explicit path, repo root, or current directory."""
+    if codebook_path is not None:
+        return codebook_path if codebook_path.is_file() else None
+
+    for candidate in (DEFAULT_CODEBOOK_PATH, Path.cwd() / CODEBOOK_FILENAME):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_codebook_markdown(codebook_path: Path | None = None) -> str:
+    """Load the markdown codebook from disk, falling back to the built-in rubric if absent."""
+    resolved = resolve_codebook_path(codebook_path)
+    if resolved is not None:
+        content = resolved.read_text(encoding="utf-8").strip()
+        if content:
+            return content
+    return CLINICAL_RUBRIC_MARKDOWN

@@ -7,6 +7,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from ddi_human_audit.models import AuditSample
+from ddi_human_audit.rubric import CLINICAL_RUBRIC_MARKDOWN, load_codebook_markdown
 from ddi_human_audit.ui.sidebar import _resolve_jump_selection
 from tests.conftest import write_sample_audit_csv
 
@@ -278,3 +279,33 @@ def test_navigation_and_completion_push_set_value_to_sidebar_selectbox(
     sb = at.selectbox(key="sample_jump_select")
     assert sb.proto.set_value is True
     assert sb.proto.raw_value == "[ ] AUDIT_002 (2/3)"
+
+
+def test_load_codebook_markdown_reads_file_and_falls_back(tmp_path: Path) -> None:
+    loaded = load_codebook_markdown()
+    assert "Human Clinical Audit Codebook" in loaded
+    assert "Ringkasan Contoh Cepat (Kalibrasi)" in loaded
+
+    custom_path = tmp_path / "custom_codebook.md"
+    custom_path.write_text("# Custom Codebook\nScoring rule", encoding="utf-8")
+    assert load_codebook_markdown(custom_path) == "# Custom Codebook\nScoring rule"
+
+    missing_path = tmp_path / "does_not_exist.md"
+    assert load_codebook_markdown(missing_path) == CLINICAL_RUBRIC_MARKDOWN
+
+
+def test_app_renders_how_to_score_codebook_tab_and_expander(ui_env: Path) -> None:
+    _ = ui_env
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    assert not at.exception
+
+    tab_labels = [tab.label for tab in at.tabs]
+    assert "3. How to Score" in tab_labels
+
+    expander_labels = [exp.label for exp in at.expander]
+    assert any("How to Score" in label for label in expander_labels)
+
+    rendered_markdown = "\n".join(md.value for md in at.markdown)
+    assert "Human Clinical Audit Codebook" in rendered_markdown
+    assert "Ringkasan Contoh Cepat (Kalibrasi)" in rendered_markdown
